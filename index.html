@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14"><title>Scroll</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0f14;color:#e8eef4;font-family:-apple-system,system-ui,sans-serif;font-size:19px}
+header{position:sticky;top:0;background:#0b0f14ee;padding:.7rem .9rem;border-bottom:1px solid #223;z-index:5}
+h1{font-size:1.3rem;margin:0 0 .5rem}.chips{display:flex;gap:.45rem;overflow-x:auto;padding-bottom:.2rem}
+.chips button{flex:none;min-height:48px;padding:.55rem 1rem;border-radius:999px;border:1px solid #345;background:#16202b;color:#dbe7f3;font-size:1rem;font-weight:700}
+.chips button.on{background:#2f7fe0;color:#fff;border-color:#2f7fe0}
+main{max-width:640px;margin:0 auto;padding:.7rem}
+.card{background:#131c26;border:1px solid #223242;border-radius:16px;padding:.95rem;margin-bottom:.75rem}
+.src{font-size:.85rem;font-weight:800;letter-spacing:.04em}.bsky{color:#4da3ff}.reddit{color:#ff7a45}
+.meta{color:#93a5b8;font-size:.9rem;margin:.2rem 0 .45rem}.txt{line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+.card img{width:100%;border-radius:12px;margin-top:.6rem}
+a{color:inherit;text-decoration:none}.stats{color:#93a5b8;font-size:.9rem;margin-top:.55rem}
+#more{width:100%;min-height:56px;border-radius:14px;border:0;background:#2f7fe0;color:#fff;font-size:1.05rem;font-weight:800;margin:.4rem 0 2rem}
+#status{color:#93a5b8;text-align:center;padding:1rem}
+footer{text-align:center;color:#5b6b7d;padding:1rem;font-size:.9rem}
+</style></head><body>
+<header><h1>Scroll</h1><div class="chips" id="chips"></div></header>
+<main><div id="feed"></div><div id="status">Loading…</div><button id="more" style="display:none">Load more</button></main>
+<footer>Scroll v1</footer>
+<script>
+const TOPICS=[["🔥 Hot",null,"popular"],["🏈 NFL","NFL","nfl"],["🏹 Chiefs","Kansas City Chiefs","KansasCityChiefs"],["📰 News","breaking news","news"],["😂 Funny","funny","funny"],["🎮 Gaming","gaming","gaming"],["🌎 KC","Kansas City","kansascity"]];
+let topic=TOPICS[0],cursor=null,loading=false;
+const $=id=>document.getElementById(id),esc=s=>String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+TOPICS.forEach((t,i)=>{const b=document.createElement("button");b.textContent=t[0];if(!i)b.className="on";
+b.onclick=()=>{topic=t;cursor=null;document.querySelectorAll(".chips button").forEach(x=>x.classList.remove("on"));b.classList.add("on");$("feed").innerHTML="";load();};$("chips").appendChild(b);});
+async function bsky(){
+  const base="https://public.api.bsky.app/xrpc/";
+  const url=topic[1]?base+"app.bsky.feed.searchPosts?q="+encodeURIComponent(topic[1])+"&limit=25&sort=top"+(cursor?"&cursor="+encodeURIComponent(cursor):"")
+    :base+"app.bsky.feed.getFeed?feed="+encodeURIComponent("at://did:plc:z72i7hdynmk6r22z27h6tvur/app.bsky.feed.generator/whats-hot")+"&limit=25"+(cursor?"&cursor="+encodeURIComponent(cursor):"");
+  const d=await(await fetch(url)).json();cursor=d.cursor||null;
+  const posts=topic[1]?d.posts:(d.feed||[]).map(x=>x.post);
+  return posts.map(p=>({src:"bsky",who:p.author.displayName||p.author.handle,when:p.record.createdAt,
+    text:p.record.text,img:p.embed&&p.embed.images&&p.embed.images[0]&&p.embed.images[0].thumb,
+    stats:"♥ "+(p.likeCount||0)+"  💬 "+(p.replyCount||0)+"  🔁 "+(p.repostCount||0),
+    url:"https://bsky.app/profile/"+p.author.handle+"/post/"+p.uri.split("/").pop()}));
+}
+async function reddit(){
+  if(cursor)return[]; // RSS has no paging; first page only
+  const rss="https://www.reddit.com/r/"+topic[2]+"/hot/.rss?limit=15";
+  const proxies=["https://api.rss2json.com/v1/api.json?rss_url="+encodeURIComponent(rss),
+    "https://api.allorigins.win/raw?url="+encodeURIComponent(rss)];
+  for(const u of proxies){try{const r=await fetch(u);if(!r.ok)continue;
+    if(u.includes("rss2json")){const d=await r.json();if(d.items)return d.items.map(i=>({src:"reddit",who:"r/"+topic[2],when:i.pubDate,text:i.title,url:i.link,stats:""}));}
+    else{const x=new DOMParser().parseFromString(await r.text(),"text/xml");
+      return[...x.querySelectorAll("entry")].slice(0,15).map(e=>({src:"reddit",who:"r/"+topic[2],
+      when:e.querySelector("updated")?.textContent,text:e.querySelector("title")?.textContent,
+      url:e.querySelector("link")?.getAttribute("href"),stats:""}));}
+  }catch{}}
+  return[];
+}
+function ago(t){const s=(Date.now()-new Date(t))/1e3;if(!isFinite(s))return"";if(s<3600)return Math.max(1,s/60|0)+"m";if(s<86400)return(s/3600|0)+"h";return(s/86400|0)+"d";}
+async function load(){
+  if(loading)return;loading=true;$("status").textContent="Loading…";$("more").style.display="none";
+  const [b,r]=await Promise.allSettled([bsky(),reddit()]);
+  let items=[...(b.value||[]),...(r.value||[])].sort((x,y)=>new Date(y.when)-new Date(x.when));
+  for(const i of items){const d=document.createElement("div");d.className="card";
+    d.innerHTML=`<a href="${esc(i.url)}" target="_blank" rel="noopener"><span class="src ${i.src}">${i.src==="bsky"?"🦋 BLUESKY":"🟠 REDDIT"}</span>
+    <div class="meta">${esc(i.who)} · ${ago(i.when)}</div><div class="txt">${esc(i.text)}</div>
+    ${i.img?`<img loading="lazy" src="${esc(i.img)}" alt="">`:""}<div class="stats">${esc(i.stats)}</div></a>`;
+    $("feed").appendChild(d);}
+  $("status").textContent=items.length?"":"Nothing loaded — check connection, tap a topic to retry.";
+  $("more").style.display=cursor?"block":"none";loading=false;
+}
+$("more").onclick=load;load();
+</script></body></html>
